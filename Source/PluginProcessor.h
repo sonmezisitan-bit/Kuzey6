@@ -24,10 +24,12 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 3.0; }
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
+    // Preset'ler eklentinin kendi menusunden yonetilir. Host'un program sistemine
+    // tek program bildirilir; boylece DAW'lar preset degisimine karismaz.
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "Kuzey 6"; }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -35,18 +37,46 @@ public:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
+    // --- Preset'ler ---
+    void loadFactoryPreset (int index);
+    juce::Array<juce::File> getUserPresets() const;
+    bool saveUserPreset (const juce::String& name);
+    bool loadUserPreset (const juce::File& file);
+    static juce::File userPresetFolder();
+    juce::String getPresetName() const { const juce::ScopedLock sl (nameLock); return presetName; }
+    std::atomic<int> presetChanged { 0 };
+
+    // --- Adim sequencer verisi (GUI <-> ses thread'i, kilitsiz) ---
+    kz::SeqStep getStep (int i) const { return kz::unpackStep (stepData[(size_t) i].load()); }
+    void setStep (int i, const kz::SeqStep& s) { stepData[(size_t) i].store (kz::packStep (s)); }
+    void applyPattern (int idx);
+    void randomizePattern();
+    void clearPattern();
+    int getPlayStep() const { return playStep.load(); }
+
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
-    std::atomic<int> programChanged { 0 };
 
 private:
-    void handleMidi (const juce::MidiMessage& m);
+    void setParamValue (const char* id, float realValue);
+    void applyValues (const std::vector<float>& v);
+    juce::String stepsToString() const;
+    void stepsFromString (const juce::String& s);
+    void setPresetName (const juce::String& n) { { const juce::ScopedLock sl (nameLock); presetName = n; } ++presetChanged; }
 
     kz::Engine engine;
+    kz::NoteGen gen;
     std::vector<std::atomic<float>*> raw;
     std::vector<float> vals;
     juce::AudioBuffer<float> scratch;
-    int currentProgram = 0;
+    juce::MidiBuffer genMidi;
+    std::array<std::atomic<uint32_t>, kz::kMaxSteps> stepData;
+    std::atomic<int> playStep { -1 };
+    std::array<int, 512> inOff {}, inNote {};
+    std::array<float, 512> inVel {};
+
+    juce::CriticalSection nameLock;
+    juce::String presetName { "Init" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Kuzey6Processor)
 };

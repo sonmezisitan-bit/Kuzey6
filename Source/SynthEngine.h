@@ -315,7 +315,8 @@ public:
     void prepare (double sampleRate, int maxBlock)
     {
         fs = (float) sampleRate;
-        lfoBuf.assign ((size_t) std::max (maxBlock, 16), 0.0f);
+        lfoBuf.assign ((size_t) std::clamp (maxBlock, 64, 1024), 0.0f);
+        (void) maxBlock;
         chorusL.init ((int) (fs * 0.05f)); chorusR.init ((int) (fs * 0.05f));
         delL.init ((int) (fs * 2.1f)); delR.init ((int) (fs * 2.1f));
         rev.init (fs);
@@ -385,10 +386,21 @@ public:
     void setModWheel (float m) { modWheel = m; }                  // 0..1
     void allNotesOff() { stack.clear(); for (auto& v : voices) v.release(); }
 
+    // Ses thread'inde bellek ayirmamak icin blogu sabit boyutlu parcalara boler
     void render (float* L, float* R, int n)
     {
-        if (n <= 0) return;
-        if ((int) lfoBuf.size() < n) lfoBuf.resize ((size_t) n);
+        const int maxChunk = (int) lfoBuf.size();
+        while (n > 0)
+        {
+            const int c = std::min (n, maxChunk);
+            renderChunk (L, R, c);
+            L += c; R += c; n -= c;
+        }
+    }
+
+private:
+    void renderChunk (float* L, float* R, int n)
+    {
         std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f);
 
         // global LFO
@@ -461,6 +473,7 @@ public:
         }
     }
 
+public:
     void reseedVintage (float amount) { vintageSeeded = amount; applyVintage (true); }
 
 private:
